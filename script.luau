@@ -1,4 +1,3 @@
--- i fucking love this game and gooning to veil
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
@@ -459,6 +458,11 @@ local function UpdateGeneratorLabels()
     end
 end
 
+local function HighlightGateModel(gateModel)
+    if Highlight_Cache[gateModel] then return end
+    CreateHighlight(gateModel, Settings.Colors.Exit)
+end
+
 local function ScanWorldObjects()
     if not Settings.Highlights then return end
     
@@ -492,11 +496,9 @@ local function ScanWorldObjects()
         end
         
         if Settings.Filter.Exits then
-            if nameLower:find("exit") or nameLower:find("gate") then
-                if obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("MeshPart") then
-                    CreateHighlight(obj, Settings.Colors.Exit)
-                    continue
-                end
+            if name == "Gate" and obj:IsA("Model") then
+                HighlightGateModel(obj)
+                continue
             end
         end
         
@@ -1156,8 +1158,8 @@ table.insert(Connections, Workspace.DescendantAdded:Connect(function(obj)
             CreateHighlight(obj, Settings.Colors.Pallet)
         elseif nameLower:find("hook") and not nameLower:find("hooksmeat") and Settings.Filter.Hooks then
             CreateHighlight(obj, Settings.Colors.Hook)
-        elseif (nameLower:find("exit") or nameLower:find("gate")) and Settings.Filter.Exits then
-            CreateHighlight(obj, Settings.Colors.Exit)
+        elseif name == "Gate" and obj:IsA("Model") and Settings.Filter.Exits then
+            HighlightGateModel(obj)
         end
     end)
 end))
