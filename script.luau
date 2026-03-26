@@ -6,6 +6,7 @@ local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 local Teams = game:GetService("Teams")
+local ContextActionService = game:GetService("ContextActionService")
 
 local Camera = Workspace.CurrentCamera
 local LocalPlayer = Players.LocalPlayer
@@ -25,6 +26,9 @@ local Settings = {
     ShowDistance = true,
     ShowRole = true,
     Watermark = true,
+    Freecam = false,
+    FreecamSpeed = 1,
+    FreecamSensitivity = 0.3,
     
     Filter = {
         Players = true,
@@ -60,6 +64,20 @@ local Connections = {}
 local ScriptUnloaded = false
 
 local HL_TAG = "nw_" .. tostring(math.random(100000, 999999))
+
+local Freecam = {
+    Active = false,
+    Connection = nil,
+    SavedCameraType = nil,
+    SavedCameraSubject = nil,
+    SavedWalkSpeed = nil,
+    SavedJumpPower = nil,
+    Keys = {W = false, A = false, S = false, D = false, E = false, Q = false},
+    RotX = 0,
+    RotY = 0,
+}
+
+local FC_ACTION = "NW_FreecamSink_" .. tostring(math.random(10000, 99999))
 
 local function IsAlive(character)
     if not character then return false end
@@ -158,6 +176,168 @@ local function CreateTextLabel(size)
     return text
 end
 
+local function FreezeCharacter()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        Freecam.SavedWalkSpeed = hum.WalkSpeed
+        Freecam.SavedJumpPower = hum.JumpPower
+        hum.WalkSpeed = 0
+        hum.JumpPower = 0
+    end
+    
+    ContextActionService:BindAction(FC_ACTION, function()
+        return Enum.ContextActionResult.Sink
+    end, false,
+        Enum.PlayerActions.CharacterForward,
+        Enum.PlayerActions.CharacterBackward,
+        Enum.PlayerActions.CharacterLeft,
+        Enum.PlayerActions.CharacterRight,
+        Enum.PlayerActions.CharacterJump,
+        Enum.KeyCode.W,
+        Enum.KeyCode.A,
+        Enum.KeyCode.S,
+        Enum.KeyCode.D,
+        Enum.KeyCode.Space
+    )
+end
+
+local function UnfreezeCharacter()
+    local char = LocalPlayer.Character
+    if char then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            if Freecam.SavedWalkSpeed then
+                hum.WalkSpeed = Freecam.SavedWalkSpeed
+            else
+                hum.WalkSpeed = 16
+            end
+            if Freecam.SavedJumpPower then
+                hum.JumpPower = Freecam.SavedJumpPower
+            else
+                hum.JumpPower = 50
+            end
+        end
+    end
+    
+    pcall(function()
+        ContextActionService:UnbindAction(FC_ACTION)
+    end)
+end
+
+local function StartFreecam()
+    if Freecam.Active then return end
+    Freecam.Active = true
+    
+    Freecam.SavedCameraType = Camera.CameraType
+    Freecam.SavedCameraSubject = Camera.CameraSubject
+    
+    local look = Camera.CFrame.LookVector
+    Freecam.RotY = math.asin(-look.Y)
+    Freecam.RotX = math.atan2(look.X, look.Z)
+    
+    Camera.CameraType = Enum.CameraType.Scriptable
+    Camera.CameraSubject = nil
+    UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+    UserInputService.MouseIconEnabled = false
+    
+    FreezeCharacter()
+    
+    Freecam.Keys = {W = false, A = false, S = false, D = false, E = false, Q = false}
+    
+    Freecam.Connection = RunService.RenderStepped:Connect(function()
+        if not Freecam.Active then return end
+        
+        local delta = UserInputService:GetMouseDelta()
+        Freecam.RotX = Freecam.RotX - delta.X * Settings.FreecamSensitivity * 0.01
+        Freecam.RotY = math.clamp(Freecam.RotY - delta.Y * Settings.FreecamSensitivity * 0.01, -math.rad(89), math.rad(89))
+        
+        local rotation = CFrame.fromEulerAnglesYXZ(Freecam.RotY, Freecam.RotX, 0)
+        
+        local speed = Settings.FreecamSpeed
+        local move = Vector3.new(0, 0, 0)
+        local camCF = CFrame.new(Camera.CFrame.Position) * rotation
+        
+        if Freecam.Keys.W then move = move + camCF.LookVector * speed end
+        if Freecam.Keys.S then move = move - camCF.LookVector * speed end
+        if Freecam.Keys.D then move = move + camCF.RightVector * speed end
+        if Freecam.Keys.A then move = move - camCF.RightVector * speed end
+        if Freecam.Keys.E then move = move + Vector3.new(0, speed, 0) end
+        if Freecam.Keys.Q then move = move - Vector3.new(0, speed, 0) end
+        
+        Camera.CFrame = CFrame.new(Camera.CFrame.Position + move) * rotation
+        Camera.CameraType = Enum.CameraType.Scriptable
+        UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+    end)
+end
+
+local function StopFreecam()
+    if not Freecam.Active then return end
+    Freecam.Active = false
+    
+    if Freecam.Connection then
+        Freecam.Connection:Disconnect()
+        Freecam.Connection = nil
+    end
+    
+    Freecam.Keys = {W = false, A = false, S = false, D = false, E = false, Q = false}
+    
+    UnfreezeCharacter()
+    
+    Camera.CameraType = Enum.CameraType.Custom
+    
+    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if hum then
+        Camera.CameraSubject = hum
+    end
+    
+    UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+    UserInputService.MouseIconEnabled = true
+    
+    task.delay(0.1, function()
+        if not Freecam.Active then
+            UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+            UserInputService.MouseIconEnabled = true
+        end
+    end)
+end
+
+local function ToggleFreecam()
+    if Freecam.Active then
+        StopFreecam()
+    else
+        StartFreecam()
+    end
+end
+
+table.insert(Connections, UserInputService.InputBegan:Connect(function(input, processed)
+    if processed and not Freecam.Active then return end
+    
+    if input.KeyCode == Enum.KeyCode.Z and Settings.Freecam then
+        ToggleFreecam()
+        return
+    end
+    
+    if Freecam.Active then
+        if input.KeyCode == Enum.KeyCode.W then Freecam.Keys.W = true end
+        if input.KeyCode == Enum.KeyCode.A then Freecam.Keys.A = true end
+        if input.KeyCode == Enum.KeyCode.S then Freecam.Keys.S = true end
+        if input.KeyCode == Enum.KeyCode.D then Freecam.Keys.D = true end
+        if input.KeyCode == Enum.KeyCode.E then Freecam.Keys.E = true end
+        if input.KeyCode == Enum.KeyCode.Q then Freecam.Keys.Q = true end
+    end
+end))
+
+table.insert(Connections, UserInputService.InputEnded:Connect(function(input)
+    if input.KeyCode == Enum.KeyCode.W then Freecam.Keys.W = false end
+    if input.KeyCode == Enum.KeyCode.A then Freecam.Keys.A = false end
+    if input.KeyCode == Enum.KeyCode.S then Freecam.Keys.S = false end
+    if input.KeyCode == Enum.KeyCode.D then Freecam.Keys.D = false end
+    if input.KeyCode == Enum.KeyCode.E then Freecam.Keys.E = false end
+    if input.KeyCode == Enum.KeyCode.Q then Freecam.Keys.Q = false end
+end))
+
 local WM = {
     Bg = Drawing.new("Square"),
     Accent = Drawing.new("Square"),
@@ -202,8 +382,9 @@ task.spawn(function()
             end)
             
             local fps = math.floor(1 / RunService.RenderStepped:Wait())
+            local freecamStatus = Freecam.Active and " | FREECAM" or ""
             
-            WM.L3.Text = " | " .. os.date("%H:%M:%S") .. " | " .. fps .. " FPS | " .. ping .. "ms"
+            WM.L3.Text = " | " .. os.date("%H:%M:%S") .. " | " .. fps .. " FPS | " .. ping .. "ms" .. freecamStatus
             WM.L3.Position = Vector2.new(18 + w1 + w2, 18)
             
             local totalW = w1 + w2 + WM.L3.TextBounds.X + 16
@@ -824,7 +1005,6 @@ do
 
             function t:Toggle(txt, cb, def)
                 local on = def or false
-
                 local B = Instance.new("TextButton", Page)
                 B.Size = UDim2.new(1, 0, 0, 36)
                 B.BackgroundColor3 = Theme.GlassLight
@@ -832,10 +1012,8 @@ do
                 B.Text = ""
                 B.AutoButtonColor = false
                 Instance.new("UICorner", B).CornerRadius = UDim.new(0, 8)
-
                 B.MouseEnter:Connect(function() TweenService:Create(B, TweenInfo.new(0.1), {BackgroundTransparency = 0.4}):Play() end)
                 B.MouseLeave:Connect(function() TweenService:Create(B, TweenInfo.new(0.1), {BackgroundTransparency = 0.6}):Play() end)
-
                 local L = Instance.new("TextLabel", B)
                 L.Text = txt
                 L.Size = UDim2.new(1, -70, 1, 0)
@@ -845,7 +1023,6 @@ do
                 L.Font = Enum.Font.Gotham
                 L.TextSize = 12
                 L.TextXAlignment = Enum.TextXAlignment.Left
-
                 local S = Instance.new("Frame", B)
                 S.Size = UDim2.new(0, 40, 0, 20)
                 S.Position = UDim2.new(1, -52, 0.5, 0)
@@ -853,14 +1030,12 @@ do
                 S.BackgroundColor3 = on and Theme.Pink or Theme.Glass
                 S.BackgroundTransparency = 0.3
                 Instance.new("UICorner", S).CornerRadius = UDim.new(1, 0)
-
                 local D = Instance.new("Frame", S)
                 D.Size = UDim2.new(0, 14, 0, 14)
                 D.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
                 D.AnchorPoint = Vector2.new(0, 0.5)
                 D.BackgroundColor3 = Color3.new(1, 1, 1)
                 Instance.new("UICorner", D).CornerRadius = UDim.new(1, 0)
-
                 B.MouseButton1Click:Connect(function()
                     on = not on
                     TweenService:Create(D, TweenInfo.new(0.15), {Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)}):Play()
@@ -876,7 +1051,6 @@ do
                 F.BackgroundColor3 = Theme.GlassLight
                 F.BackgroundTransparency = 0.6
                 Instance.new("UICorner", F).CornerRadius = UDim.new(0, 8)
-
                 local L = Instance.new("TextLabel", F)
                 L.Text = txt
                 L.Size = UDim2.new(1, -60, 0, 20)
@@ -886,7 +1060,6 @@ do
                 L.Font = Enum.Font.Gotham
                 L.TextSize = 12
                 L.TextXAlignment = Enum.TextXAlignment.Left
-
                 local V = Instance.new("TextLabel", F)
                 V.Text = tostring(def)
                 V.Size = UDim2.new(0, 45, 0, 20)
@@ -896,32 +1069,27 @@ do
                 V.Font = Enum.Font.GothamBold
                 V.TextSize = 12
                 V.TextXAlignment = Enum.TextXAlignment.Right
-
                 local Bar = Instance.new("Frame", F)
                 Bar.Size = UDim2.new(1, -24, 0, 6)
                 Bar.Position = UDim2.new(0, 12, 0, 34)
                 Bar.BackgroundColor3 = Theme.Glass
                 Bar.BackgroundTransparency = 0.3
                 Instance.new("UICorner", Bar).CornerRadius = UDim.new(1, 0)
-
                 local Fill = Instance.new("Frame", Bar)
                 Fill.Size = UDim2.new(math.clamp((def - min) / (max - min), 0, 1), 0, 1, 0)
                 Fill.BackgroundColor3 = Theme.Pink
                 Fill.BackgroundTransparency = 0.2
                 Instance.new("UICorner", Fill).CornerRadius = UDim.new(1, 0)
-
                 local Knob = Instance.new("Frame", Fill)
                 Knob.Size = UDim2.new(0, 12, 0, 12)
                 Knob.Position = UDim2.new(1, -6, 0.5, 0)
                 Knob.AnchorPoint = Vector2.new(0, 0.5)
                 Knob.BackgroundColor3 = Color3.new(1, 1, 1)
                 Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
-
                 local T = Instance.new("TextButton", Bar)
                 T.Size = UDim2.fromScale(1, 1)
                 T.BackgroundTransparency = 1
                 T.Text = ""
-
                 local drag = false
                 T.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = true end end)
                 UserInputService.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end end)
@@ -959,7 +1127,6 @@ do
                 B.TextSize = 12
                 B.AutoButtonColor = false
                 Instance.new("UICorner", B).CornerRadius = UDim.new(0, 8)
-
                 B.MouseEnter:Connect(function() TweenService:Create(B, TweenInfo.new(0.1), {BackgroundTransparency = 0.4}):Play() end)
                 B.MouseLeave:Connect(function() TweenService:Create(B, TweenInfo.new(0.1), {BackgroundTransparency = 0.7}):Play() end)
                 B.MouseButton1Click:Connect(function()
@@ -987,28 +1154,23 @@ end
 local Win = Library:CreateWindow("NeverWare VD")
 
 local ESPTab = Win:Tab("ESP")
-
 ESPTab:Label("Player ESP")
 ESPTab:Toggle("Enable ESP", function(v) Settings.ESP = v end, true)
 ESPTab:Toggle("Player Highlights", function(v)
     Settings.Highlights = v
     if not v then
-        for _, esp in pairs(ESP_Cache) do
-            esp.Highlight.Enabled = false
-        end
+        for _, esp in pairs(ESP_Cache) do esp.Highlight.Enabled = false end
     end
 end, true)
 ESPTab:Toggle("Show Health", function(v) Settings.ShowHealth = v end, true)
 ESPTab:Toggle("Show Distance", function(v) Settings.ShowDistance = v end, true)
 ESPTab:Toggle("Show Role Tag", function(v) Settings.ShowRole = v end, true)
-
 ESPTab:Separator()
 ESPTab:Label("Render Settings")
 ESPTab:Slider("Max Distance", 100, 1000, 600, function(v) Settings.MaxRenderDist = v end)
 ESPTab:Slider("Gen Font Size", 14, 32, 22, function(v) Settings.GeneratorFontSize = v end)
 
 local FilterTab = Win:Tab("Filters")
-
 FilterTab:Label("Object Filters")
 FilterTab:Toggle("Players", function(v) Settings.Filter.Players = v end, true)
 FilterTab:Toggle("Generators", function(v) Settings.Filter.Generators = v; if v then ScanWorldObjects() end end, true)
@@ -1017,14 +1179,11 @@ FilterTab:Toggle("Exit Gates", function(v) Settings.Filter.Exits = v; if v then 
 FilterTab:Toggle("Windows", function(v) Settings.Filter.Windows = v; if v then ScanWorldObjects() end end, true)
 FilterTab:Toggle("Pallets", function(v) Settings.Filter.Pallets = v; if v then ScanWorldObjects() end end, true)
 FilterTab:Toggle("Items", function(v) Settings.Filter.Items = v; if v then ScanWorldObjects() end end, true)
-
 FilterTab:Separator()
 FilterTab:Toggle("Object Highlights", function(v)
     Settings.Highlights = v
     if not v then
-        for _, data in pairs(Highlight_Cache) do
-            pcall(function() data.Highlight:Destroy() end)
-        end
+        for _, data in pairs(Highlight_Cache) do pcall(function() data.Highlight:Destroy() end) end
         Highlight_Cache = {}
     else
         ScanWorldObjects()
@@ -1032,50 +1191,44 @@ FilterTab:Toggle("Object Highlights", function(v)
 end, true)
 
 local MiscTab = Win:Tab("Misc")
-
 MiscTab:Label("Visual")
 MiscTab:Toggle("Fullbright", function(v)
     Settings.Fullbright = v
     if v then EnableFullbright() else DisableFullbright() end
 end)
 MiscTab:Toggle("Watermark", function(v) Settings.Watermark = v end, true)
-
+MiscTab:Separator()
+MiscTab:Label("Camera")
+MiscTab:Toggle("Freecam [Z]", function(v)
+    Settings.Freecam = v
+    if not v and Freecam.Active then StopFreecam() end
+end)
+MiscTab:Slider("Freecam Speed", 1, 5, 1, function(v) Settings.FreecamSpeed = v end)
 MiscTab:Separator()
 MiscTab:Label("Utility")
 MiscTab:Toggle("Anti-AFK", function(v) Settings.AntiAFK = v end, true)
-
 MiscTab:Separator()
 MiscTab:Label("Actions")
 MiscTab:Button("Rescan World", function()
-    for _, data in pairs(Highlight_Cache) do
-        pcall(function() data.Highlight:Destroy() end)
-    end
+    for _, data in pairs(Highlight_Cache) do pcall(function() data.Highlight:Destroy() end) end
     Highlight_Cache = {}
     ScanWorldObjects()
 end)
-
 MiscTab:Button("Clear All ESP", function()
-    for _, data in pairs(Highlight_Cache) do
-        pcall(function() data.Highlight:Destroy() end)
-    end
+    for _, data in pairs(Highlight_Cache) do pcall(function() data.Highlight:Destroy() end) end
     Highlight_Cache = {}
     for _, data in pairs(Generator_Data) do
-        pcall(function()
-            data.Label:Remove()
-            if data.Listener then data.Listener:Disconnect() end
-        end)
+        pcall(function() data.Label:Remove(); if data.Listener then data.Listener:Disconnect() end end)
     end
     Generator_Data = {}
 end)
-
-MiscTab:Button("Unload Script", function()
-    Cleanup()
-end)
+MiscTab:Button("Unload Script", function() Cleanup() end)
 
 local InfoTab = Win:Tab("Info")
-
 InfoTab:Label("NeverWare VD", Color3.fromRGB(255, 150, 200))
 InfoTab:Label("Toggle UI: END key")
+InfoTab:Label("Freecam: Z key (toggle)")
+InfoTab:Label("Freecam Move: WASD + Q/E")
 InfoTab:Separator()
 InfoTab:Label("ESP Colors:")
 InfoTab:Label("  Survivor = Green", Color3.fromRGB(100, 255, 100))
@@ -1089,40 +1242,25 @@ InfoTab:Label("  Item = Cyan", Color3.fromRGB(100, 255, 200))
 
 function Cleanup()
     ScriptUnloaded = true
+    if Freecam.Active then StopFreecam() end
     pcall(function() Win:Destroy() end)
-    for player, _ in pairs(ESP_Cache) do
-        CleanupPlayerESP(player)
-    end
-    for _, data in pairs(Highlight_Cache) do
-        pcall(function() data.Highlight:Destroy() end)
-    end
+    for player, _ in pairs(ESP_Cache) do CleanupPlayerESP(player) end
+    for _, data in pairs(Highlight_Cache) do pcall(function() data.Highlight:Destroy() end) end
     for _, data in pairs(Generator_Data) do
-        pcall(function()
-            data.Label:Remove()
-            if data.Listener then data.Listener:Disconnect() end
-        end)
+        pcall(function() data.Label:Remove(); if data.Listener then data.Listener:Disconnect() end end)
     end
-    pcall(function()
-        for _, v in pairs(WM) do v:Remove() end
-    end)
-    for _, conn in ipairs(Connections) do
-        pcall(function() conn:Disconnect() end)
-    end
-    if Settings.Fullbright then
-        DisableFullbright()
-    end
+    pcall(function() for _, v in pairs(WM) do v:Remove() end end)
+    for _, conn in ipairs(Connections) do pcall(function() conn:Disconnect() end) end
+    if Settings.Fullbright then DisableFullbright() end
 end
 
-for _, player in ipairs(Players:GetPlayers()) do
-    SetupPlayerESP(player)
-end
+for _, player in ipairs(Players:GetPlayers()) do SetupPlayerESP(player) end
 
 table.insert(Connections, Players.PlayerAdded:Connect(SetupPlayerESP))
 table.insert(Connections, Players.PlayerRemoving:Connect(CleanupPlayerESP))
 
 task.wait(1)
 ScanWorldObjects()
-
 SetupAntiAFK()
 
 table.insert(Connections, RunService.RenderStepped:Connect(function()
@@ -1146,9 +1284,7 @@ table.insert(Connections, Workspace.DescendantAdded:Connect(function(obj)
         if not obj or not obj.Parent then return end
         local name = obj.Name
         local nameLower = name:lower()
-        
         if nameLower:find("crate") or nameLower:find("wood") or nameLower:find("locker") then return end
-        
         if obj:GetAttribute("RepairProgress") ~= nil and Settings.Filter.Generators then
             SetupGeneratorTracker(obj)
             CreateHighlight(obj, Settings.Colors.Generator)
